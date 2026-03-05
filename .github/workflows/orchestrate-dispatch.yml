@@ -1,0 +1,148 @@
+name: Orchestrate Dispatch
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_filter:
+        description: "Optional comma-separated repo list (owner/name)"
+        required: false
+        default: ""
+      dry_run:
+        description: "Preview only; do not dispatch"
+        required: false
+        default: "false"
+  push:
+    paths:
+      - "config/targets.yml"
+      - ".github/workflows/orchestrate-dispatch.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install yq
+        uses: mikefarah/yq@v4.44.3
+
+      - name: Validate targets file
+        run: ./scripts/validate-targets.sh config/targets.yml
+
+  dispatch:
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Generate GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.ORCH_APP_ID }}
+          private-key: ${{ secrets.ORCH_APP_PRIVATE_KEY }}
+          owner: JoshUX-Salesforce
+
+      - name: Install yq
+        uses: mikefarah/yq@v4.44.3
+
+      - name: Dispatch workflows
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          TARGET_FILTER: ${{ inputs.target_filter }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          EVENT_NAME: ${{ github.event_name }}
+          SOURCE_REPO: ${{ github.repository }}
+          SOURCE_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+
+          filter_raw="${TARGET_FILTER:-}"
+          dry_run="${DRY_RUN:-false}"
+          if [[ "${EVENT_NAME}" == "push" && -z "$filter_raw" ]]; then
+            filter_raw=""
+          fi
+
+          declare -A filter_set=()
+          if [[ -n "$filter_raw" ]]; then
+            IFS=',' read -ra items <<< "$filter_raw"
+            for item in "${items[@]}"; do
+              trimmed=$(echo "$item" | xargs)
+              [[ -n "$trimmed" ]] && filter_set["$trimmed"]=1
+            done
+          fi
+
+          total=$(yq '.targets | length' config/targets.yml)
+          attempted=0
+          succeeded=0
+          failed=0
+          skipped=0
+
+          {
+            echo "## Orchestration Summary"
+            echo
+            echo "- Source: ${SOURCE_REPO}"
+            echo "- Run: ${SOURCE_RUN_URL}"
+            echo "- Dry run: ${dry_run}"
+            [[ -n "$filter_raw" ]] && echo "- Filter: ${filter_raw}" || echo "- Filter: (none)"
+            echo
+            echo "| Target Repo | Workflow | Ref | Status |"
+            echo "|---|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          for ((i=0; i<total; i++)); do
+            repo=$(yq -r ".targets[$i].repo" config/targets.yml)
+            workflow=$(yq -r ".targets[$i].workflow" config/targets.yml)
+            ref=$(yq -r ".targets[$i].ref // \"main\"" config/targets.yml)
+            enabled=$(yq -r ".targets[$i].enabled // true" config/targets.yml)
+
+            if [[ "$enabled" != "true" ]]; then
+              skipped=$((skipped + 1))
+              echo "| ${repo} | ${workflow} | ${ref} | skipped (disabled) |" >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+
+            if [[ ${#filter_set[@]} -gt 0 && -z "${filter_set[$repo]+x}" ]]; then
+              skipped=$((skipped + 1))
+              echo "| ${repo} | ${workflow} | ${ref} | skipped (filtered) |" >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+
+            attempted=$((attempted + 1))
+
+            inputs_json=$(yq -o=json ".targets[$i].inputs // {}" config/targets.yml)
+            if [[ "$dry_run" == "true" ]]; then
+              succeeded=$((succeeded + 1))
+              echo "[DRY RUN] would dispatch ${repo} ${workflow} @ ${ref}"
+              echo "| ${repo} | ${workflow} | ${ref} | dry-run |" >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+
+            payload=$(jq -cn --arg ref "$ref" --argjson inputs "$inputs_json" '{ref: $ref, inputs: $inputs}')
+
+            if gh api -X POST "repos/${repo}/actions/workflows/${workflow}/dispatches" --input - <<< "$payload"; then
+              succeeded=$((succeeded + 1))
+              echo "| ${repo} | ${workflow} | ${ref} | dispatched |" >> "$GITHUB_STEP_SUMMARY"
+            else
+              failed=$((failed + 1))
+              echo "| ${repo} | ${workflow} | ${ref} | failed |" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+
+          {
+            echo
+            echo "- Attempted: ${attempted}"
+            echo "- Succeeded: ${succeeded}"
+            echo "- Failed: ${failed}"
+            echo "- Skipped: ${skipped}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [[ "$failed" -gt 0 ]]; then
+            exit 1
+          fi

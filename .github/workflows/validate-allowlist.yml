@@ -1,0 +1,29 @@
+name: Validate Allowlist
+
+on:
+  pull_request:
+    paths:
+      - "config/targets.yml"
+      - "scripts/validate-targets.sh"
+      - ".github/workflows/validate-allowlist.yml"
+  push:
+    paths:
+      - "config/targets.yml"
+      - "scripts/validate-targets.sh"
+      - ".github/workflows/validate-allowlist.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install yq
+        uses: mikefarah/yq@v4.44.3
+
+      - name: Validate targets file
+        run: ./scripts/validate-targets.sh config/targets.yml
