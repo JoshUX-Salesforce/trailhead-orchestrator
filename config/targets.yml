@@ -6,3 +6,17 @@ targets:
     inputs:
       orchestrated: "true"
       source_repo: "JoshUX-Salesforce/trailhead-orchestrator"
+  - repo: JoshUX-Salesforce/ebikes-lwc
+    workflow: ci.yml
+    ref: main
+    enabled: true
+    inputs:
+      orchestrated: "true"
+      source_repo: "JoshUX-Salesforce/trailhead-orchestrator"
+  - repo: JoshUX-Salesforce/slds2-migration-lab
+    workflow: ci-slds2-lab.yml
+    ref: main
+    enabled: true
+    inputs:
+      orchestrated: "true"
+      source_repo: "JoshUX-Salesforce/trailhead-orchestrator"
