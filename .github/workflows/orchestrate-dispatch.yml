@@ -11,10 +11,6 @@ on:
         description: "Preview only; do not dispatch"
         required: false
         default: "false"
-  push:
-    paths:
-      - "config/targets.yml"
-      - ".github/workflows/orchestrate-dispatch.yml"
 
 permissions:
   contents: read
@@ -24,10 +20,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
 
       - name: Install yq
-        uses: mikefarah/yq@v4.44.3
+        uses: mikefarah/yq@bbdd97482f2d439126582a59689eb1c855944955
 
       - name: Validate targets file
         run: ./scripts/validate-targets.sh config/targets.yml
@@ -39,25 +35,24 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
 
       - name: Generate GitHub App token
         id: app-token
-        uses: actions/create-github-app-token@v1
+        uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547
         with:
           app-id: ${{ secrets.ORCH_APP_ID }}
           private-key: ${{ secrets.ORCH_APP_PRIVATE_KEY }}
           owner: JoshUX-Salesforce
 
       - name: Install yq
-        uses: mikefarah/yq@v4.44.3
+        uses: mikefarah/yq@bbdd97482f2d439126582a59689eb1c855944955
 
       - name: Dispatch workflows
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           TARGET_FILTER: ${{ inputs.target_filter }}
           DRY_RUN: ${{ inputs.dry_run }}
-          EVENT_NAME: ${{ github.event_name }}
           SOURCE_REPO: ${{ github.repository }}
           SOURCE_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -65,9 +60,6 @@ jobs:
 
           filter_raw="${TARGET_FILTER:-}"
           dry_run="${DRY_RUN:-false}"
-          if [[ "${EVENT_NAME}" == "push" && -z "$filter_raw" ]]; then
-            filter_raw=""
-          fi
 
           declare -A filter_set=()
           if [[ -n "$filter_raw" ]]; then

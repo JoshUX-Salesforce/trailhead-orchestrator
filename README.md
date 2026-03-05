@@ -7,7 +7,7 @@ Central orchestration repo for dispatching GitHub Actions workflows across allow
 - Reads targets from `config/targets.yml`
 - Authenticates with a GitHub App token
 - Dispatches `workflow_dispatch` events to child repos
-- Supports manual runs and push-triggered runs
+- Supports manual runs
 - Supports dry-run mode and target filtering
 
 ## Required secrets
